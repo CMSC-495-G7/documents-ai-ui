@@ -127,6 +127,39 @@ describe('apiRequest', () => {
     stopListening();
   });
 
+  it('ends the session if the retried request is still unauthorized', async () => {
+    tokenStorage.set({ access: 'old', refresh: 'r1' });
+    const fetchMock = mockApi({
+      'GET /api/things': unauthorized,
+      'POST /api/auth/refresh': { status: 200, body: { access: 'new' } },
+    });
+    const expired = vi.fn();
+    const stopListening = onSessionExpired(expired);
+
+    await expect(apiRequest('/api/things')).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(expired).toHaveBeenCalledOnce();
+    expect(tokenStorage.getRefresh()).toBeNull();
+    stopListening();
+  });
+
+  it('ends the session without attempting refresh when no refresh token exists', async () => {
+    tokenStorage.set({ access: 'old' });
+    const fetchMock = mockApi({ 'GET /api/things': unauthorized });
+    const expired = vi.fn();
+    const stopListening = onSessionExpired(expired);
+
+    await expect(apiRequest('/api/things')).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(expired).toHaveBeenCalledOnce();
+    expect(tokenStorage.getAccess()).toBeNull();
+    stopListening();
+  });
+
   it('uses the API detail as the error message', async () => {
     mockApi({
       'GET /api/admin': { status: 403, body: { detail: 'Admins only.' } },
@@ -142,6 +175,64 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/things')).rejects.toMatchObject({
       status: 0,
     });
+  });
+
+  it('preserves cancellation as an abort instead of a network error', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('aborted')));
+
+    await expect(
+      apiRequest('/api/things', { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('uses the HTTP status when the response is not JSON', async () => {
+    mockApi({
+      'GET /api/things': () =>
+        new Response('Gateway error', {
+          status: 502,
+          statusText: 'Bad Gateway',
+        }),
+    });
+
+    await expect(apiRequest('/api/things')).rejects.toMatchObject({
+      status: 502,
+      message: 'Bad Gateway',
+    });
+  });
+
+  it('provides a fallback message for an empty error response', async () => {
+    mockApi({ 'GET /api/things': () => new Response(null, { status: 500 }) });
+
+    await expect(apiRequest('/api/things')).rejects.toMatchObject({
+      status: 500,
+      message: 'Request failed.',
+    });
+  });
+
+  it('reports an error when a streaming response has no body', async () => {
+    mockApi({
+      'POST /api/ask/stream': () => new Response(null, { status: 200 }),
+    });
+
+    await expect(
+      apiStream('/api/ask/stream', {}, new AbortController().signal),
+    ).rejects.toThrow('Could not read the response.');
+  });
+
+  it('ends the session if the refresh request cannot reach the server', async () => {
+    tokenStorage.set({ access: 'old', refresh: 'r1' });
+    mockApi({ 'GET /api/things': unauthorized });
+    const expired = vi.fn();
+    const stopListening = onSessionExpired(expired);
+
+    await expect(apiRequest('/api/things')).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(expired).toHaveBeenCalledOnce();
+    expect(tokenStorage.getRefresh()).toBeNull();
+    stopListening();
   });
 });
 

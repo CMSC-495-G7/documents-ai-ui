@@ -90,6 +90,31 @@ describe('askStream', () => {
     ).rejects.toThrow('Incomplete stream event.');
   });
 
+  it('ignores keep-alive comments and continues reading events', async () => {
+    const bytes = new TextEncoder().encode(
+      ': keep-alive\n\nevent: delta\ndata: {"text":"Hello"}\n\n',
+    );
+    mockApi({ 'POST /api/ask/stream': () => responseFromPieces([bytes]) });
+
+    await expect(
+      collect(askStream('Question', 7, new AbortController().signal)),
+    ).resolves.toEqual([{ type: 'delta', text: 'Hello' }]);
+  });
+
+  it.each([
+    'event: delta\ndata: null\n\n',
+    'event: delta\ndata: {"text":7}\n\n',
+    'event: done\ndata: {"id":4}\n\n',
+    'event: unexpected\ndata: {}\n\n',
+  ])('rejects malformed or unrecognized stream data', async (body) => {
+    const bytes = new TextEncoder().encode(body);
+    mockApi({ 'POST /api/ask/stream': () => responseFromPieces([bytes]) });
+
+    await expect(
+      collect(askStream('Question', 7, new AbortController().signal)),
+    ).rejects.toThrow('Invalid stream event.');
+  });
+
   it('cancels the body when the caller stops reading', async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
