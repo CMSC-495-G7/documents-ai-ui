@@ -68,8 +68,27 @@ export async function apiBlob(path: string): Promise<Blob> {
   return response.blob();
 }
 
+// Only send credentials to same-origin API paths, including after URL normalization.
+function validateApiPath(path: string) {
+  const hasUnsafeCharacter = Array.from(path).some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127 || character === '\\';
+  });
+  if (!path.startsWith('/api/') || hasUnsafeCharacter) {
+    throw new ApiError(0, 'Invalid API path.');
+  }
+  const url = new URL(path, window.location.origin);
+  if (
+    url.origin !== window.location.origin ||
+    !url.pathname.startsWith('/api/')
+  ) {
+    throw new ApiError(0, 'Invalid API path.');
+  }
+}
+
 // Sends the request, refreshes once on 401, and throws ApiError if it failed.
 async function request(path: string, options: RequestOptions) {
+  validateApiPath(path);
   const useAuth = options.auth ?? true;
   let response = await send(
     path,
