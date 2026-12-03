@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { paths } from '../../../common/config/paths.ts';
@@ -196,6 +196,11 @@ describe('ChatPage', () => {
     expect(
       screen.getByRole('button', { name: 'Open reference 2' }),
     ).toBeInTheDocument();
+    await screen.findByRole('button', { name: /Employee Handbook/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Open reference 1' }));
+    expect(
+      await screen.findByLabelText('Reference 1: Employee Handbook'),
+    ).toBeInTheDocument();
     const [, init] = askCalls(fetchMock)[0];
     expect(JSON.parse(init?.body as string)).toEqual({
       question,
@@ -232,13 +237,14 @@ describe('ChatPage', () => {
     renderChat({ 'POST /api/ask': { status: 200, body: askAnswer } });
     await ask(question);
 
-    // The citation marker can appear before the stream delivers its sources.
-    await screen.findByRole('button', { name: /Employee Handbook/ });
+    // Source buttons appear when the completed stream supplies citation data.
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 1: Employee Handbook');
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
     expect(
       within(panel).getByText('Employees get 20 days of paid leave per year.'),
     ).toBeInTheDocument();
@@ -250,12 +256,11 @@ describe('ChatPage', () => {
     renderChat({ 'POST /api/ask': { status: 200, body: askAnswer } });
     await ask(question);
 
-    await screen.findByRole('button', { name: /Leave Policy/ });
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 2' }),
+      await screen.findByRole('button', { name: /Leave Policy/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 2: Leave Policy');
+    const panel = await screen.findByLabelText('Reference 2: Leave Policy');
     expect(within(panel).getAllByText('Carry over')[0]).toBeInTheDocument();
   });
 
@@ -594,11 +599,13 @@ describe('ChatPage history', () => {
 
 describe('ChatPage original file', () => {
   async function openOriginal() {
-    await screen.findByRole('button', { name: /Employee Handbook/ });
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
-    await userEvent.click(screen.getByRole('tab', { name: 'Original' }));
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
+    await userEvent.click(within(panel).getByRole('tab', { name: 'Original' }));
   }
 
   it('fetches the cited file with your token and shows it', async () => {
@@ -637,12 +644,13 @@ describe('ChatPage original file', () => {
     });
     await ask(question);
 
-    await screen.findByRole('button', { name: /Employee Handbook/ });
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 1: Employee Handbook');
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
     expect(
       within(panel).getByText('Employees get 20 days of paid leave per year.'),
     ).toBeInTheDocument();
