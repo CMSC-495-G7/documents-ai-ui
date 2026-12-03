@@ -19,18 +19,20 @@ import {
   type Source,
 } from '@radixp0int/ai-chat-kit/chat';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../../common/api/http-client.ts';
 import { paths } from '../../../common/config/paths.ts';
 import { TopBarActions } from '../../../common/top-bar/top-bar-slot.tsx';
+import { createConversation } from '../api/conversations.ts';
 import { AnswerHistory } from '../components/answer-history.tsx';
 import { OriginalFile } from '../components/original-file.tsx';
 import { useAnswerHistory } from '../hooks/use-answer-history.ts';
 import { useDocumentFiles } from '../hooks/use-document-files.ts';
 import { useSavedAnswer } from '../hooks/use-saved-answer.ts';
+import { useSavedConversation } from '../hooks/use-saved-conversation.ts';
 import type { CitedSource } from '../types.ts';
-import { askResponder } from '../utils/ask-responder.ts';
-import { savedTurn } from '../utils/saved-turn.ts';
+import { createAskResponder } from '../utils/ask-responder.ts';
+import { savedTurn, savedTurns } from '../utils/saved-turn.ts';
 
 const branding = {
   appName: 'DocumentsAI',
@@ -52,11 +54,23 @@ function readAnswerId(param: string | undefined) {
   return Number.isInteger(id) && id > 0 ? id : 0;
 }
 
-// /chat starts empty. /chat/:answerId opens a saved answer.
+// /chat starts empty. Legacy answer links and conversation links both open here.
 export function ChatPage() {
-  const params = useParams();
   const location = useLocation();
-  const answerId = readAnswerId(params.answerId);
+  const path = location.pathname
+    .slice(paths.chat.length)
+    .replace(/^\/+|\/+$/g, '');
+  const segments = path ? path.split('/') : [];
+  const conversationParam = new URLSearchParams(location.search).get(
+    'conversation',
+  );
+  const isConversation =
+    conversationParam !== null || segments[0] === 'conversations';
+  const answerId = readAnswerId(isConversation ? undefined : segments[0]);
+  const conversationId = readAnswerId(
+    isConversation ? (conversationParam ?? segments[1] ?? '') : undefined,
+  );
+  const sessionKey: string = location.state?.chatSessionKey ?? location.key;
   const history = useAnswerHistory();
 
   return (
@@ -65,15 +79,17 @@ export function ChatPage() {
         <AnswerHistory
           items={history.items}
           failed={history.failed}
-          activeId={answerId}
+          activeId={conversationId}
           onRetry={history.reload}
         />
       </InSideMenu>
-      {/* Every navigation has a new key, even /chat to /chat (New chat).
-          A new key starts a fresh conversation. */}
+      {/* Ordinary navigation starts a fresh session. Creating a conversation
+          changes the URL while keeping the current messages visible. */}
       <ChatSession
-        key={location.key}
+        key={sessionKey}
+        sessionKey={sessionKey}
         answerId={answerId}
+        conversationId={conversationId}
         onAnswered={history.reload}
       />
     </>
@@ -81,36 +97,83 @@ export function ChatPage() {
 }
 
 type ChatSessionProps = {
+  sessionKey: string;
   answerId: number | null;
+  conversationId: number | null;
   // Runs after each answer, so the history list picks it up
   onAnswered: () => void;
 };
 
 // memo: a history refresh shouldn't redraw the conversation
 const ChatSession = memo(function ChatSession({
+  sessionKey,
   answerId,
+  conversationId,
   onAnswered,
 }: ChatSessionProps) {
-  const chat = useChat(askResponder);
-  const { saved, retry } = useSavedAnswer(answerId);
-  const loadFile = useDocumentFiles();
+  const currentConversationId = useRef(conversationId);
+  const creatingConversation = useRef<Promise<number> | null>(null);
   const navigate = useNavigate();
+  const getConversationId = useCallback(async () => {
+    if (currentConversationId.current !== null)
+      return currentConversationId.current;
+    creatingConversation.current ??= createConversation()
+      .then((conversation) => {
+        currentConversationId.current = conversation.id;
+        return conversation.id;
+      })
+      .finally(() => {
+        creatingConversation.current = null;
+      });
+    return creatingConversation.current;
+  }, []);
+  const showConversation = useCallback(
+    (id: number) => {
+      if (answerId === null && conversationId === null) {
+        navigate(`${paths.chat}?conversation=${id}`, {
+          replace: true,
+          state: { chatSessionKey: sessionKey },
+        });
+      }
+    },
+    [answerId, conversationId, navigate, sessionKey],
+  );
+  const responder = useCallback(
+    (question: string, signal: AbortSignal) =>
+      createAskResponder(getConversationId, showConversation)(question, signal),
+    [getConversationId, showConversation],
+  );
+  const chat = useChat(responder);
+  const savedAnswer = useSavedAnswer(answerId);
+  const savedConversation = useSavedConversation(conversationId);
+  const saved =
+    conversationId === null ? savedAnswer.saved : savedConversation.saved;
+  const retry =
+    conversationId === null ? savedAnswer.retry : savedConversation.retry;
+  const loadFile = useDocumentFiles();
   const [reference, setReference] = useState<OpenReference | null>(null);
   const wide = useMediaQuery('(min-width: 64rem)', true);
 
   // The saved answer first, then anything asked after it
   const messages = useMemo(
     () =>
-      saved.state === 'loaded'
-        ? [...savedTurn(saved.answer), ...chat.messages]
-        : chat.messages,
-    [saved, chat.messages],
+      savedConversation.saved.state === 'loaded'
+        ? [
+            ...savedTurns(savedConversation.saved.conversation.answers),
+            ...chat.messages,
+          ]
+        : savedAnswer.saved.state === 'loaded'
+          ? [...savedTurn(savedAnswer.saved.answer), ...chat.messages]
+          : chat.messages,
+    [savedAnswer.saved, savedConversation.saved, chat.messages],
   );
 
   // busy goes from true to false when an answer (or an error) is in
   const wasBusy = useRef(false);
   useEffect(() => {
-    if (wasBusy.current && !chat.busy) onAnswered();
+    if (wasBusy.current && !chat.busy) {
+      onAnswered();
+    }
     wasBusy.current = chat.busy;
   }, [chat.busy, onAnswered]);
 
@@ -169,13 +232,18 @@ const ChatSession = memo(function ChatSession({
       </p>
     );
   } else if (saved.state === 'failed') {
-    greeting = <SavedAnswerError error={saved.error} onRetry={retry} />;
+    const variant = conversationId === null ? 'answer' : 'conversation';
+    greeting = (
+      <SavedAnswerError error={saved.error} onRetry={retry} variant={variant} />
+    );
   }
 
   return (
     <BrandingProvider value={branding}>
       <CitationsProvider value={openReference}>
-        {(messages.length > 0 || answerId !== null) && (
+        {(messages.length > 0 ||
+          answerId !== null ||
+          conversationId !== null) && (
           <TopBarActions>
             <Button size="sm" onClick={startNewChat}>
               New chat
@@ -246,21 +314,24 @@ const ChatSession = memo(function ChatSession({
 function SavedAnswerError({
   error,
   onRetry,
+  variant = 'conversation',
 }: {
   error: unknown;
   onRetry: () => void;
+  variant?: 'conversation' | 'answer';
 }) {
   if (error instanceof ApiError && error.status === 404) {
     return (
       <Notice tone="error">
-        This answer isn't in your history. Pick another one or start a new chat.
+        This {variant === 'conversation' ? 'conversation' : 'answer'} isn't in
+        your history. Pick another one or start a new chat.
       </Notice>
     );
   }
   const message =
     error instanceof ApiError && error.status === 0
       ? error.message
-      : "Couldn't load this answer.";
+      : `Couldn't load this ${variant === 'conversation' ? 'conversation' : 'answer'}.`;
   return (
     <Notice tone="error" action={{ label: 'Retry', onClick: onRetry }}>
       {message}

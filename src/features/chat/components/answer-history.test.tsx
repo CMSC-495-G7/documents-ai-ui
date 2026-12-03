@@ -38,8 +38,8 @@ describe('AnswerHistory', () => {
       expect.stringContaining('Can I work from home?'),
       expect.stringContaining('When is payday?'),
     ]);
-    expect(rows()[0]).toHaveAttribute('href', '/chat/5');
-    expect(rows()[1]).toHaveAttribute('href', '/chat/4');
+    expect(rows()[0]).toHaveAttribute('href', '/chat?conversation=5');
+    expect(rows()[1]).toHaveAttribute('href', '/chat?conversation=4');
   });
 
   it('shows when each question was asked', () => {
@@ -55,6 +55,14 @@ describe('AnswerHistory', () => {
 
     expect(rows()[1]).toHaveAttribute('aria-current', 'page');
     expect(rows()[0]).not.toHaveAttribute('aria-current');
+  });
+
+  it('labels an empty conversation', () => {
+    renderHistory({
+      items: [{ id: 12, question: null, created_at: '2026-11-16T15:00:00Z' }],
+    });
+
+    expect(rows()[0]).toHaveTextContent('New conversation');
   });
 
   it('says it is loading', () => {

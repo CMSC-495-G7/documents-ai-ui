@@ -22,6 +22,7 @@ type RequestOptions = {
   onUploadProgress?: (percent: number) => void;
   // What we want back. JSON unless it's a file.
   accept?: string;
+  signal?: AbortSignal;
 };
 
 const expiredListeners = new Set<() => void>();
@@ -44,6 +45,21 @@ export async function apiRequest<T>(
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+export async function apiStream(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
+  const response = await request(path, {
+    method: 'POST',
+    body,
+    signal,
+    accept: 'text/event-stream',
+  });
+  if (!response.body) throw new ApiError(0, 'Could not read the response.');
+  return response.body;
 }
 
 // For files (PDF, DOCX). Same token and 401 refresh, but gives back the bytes.
@@ -112,8 +128,10 @@ async function send(
   }
 
   try {
-    return await fetch(path, { method, headers, body });
+    return await fetch(path, { method, headers, body, signal: options.signal });
   } catch {
+    if (options.signal?.aborted)
+      throw new DOMException('Aborted', 'AbortError');
     throw new ApiError(0, 'Could not reach the server.');
   }
 }

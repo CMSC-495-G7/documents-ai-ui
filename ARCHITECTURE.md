@@ -41,7 +41,7 @@ src/
 │
 ├── features/                   one folder per business capability
 │   ├── auth/                   sign in          → /login
-│   ├── chat/                   ask the assistant → /chat, /chat/:answerId (ask, history, files)
+│   ├── chat/                   ask the assistant → /chat (conversations, history, files)
 │   ├── ingestion/              add documents     → /ingestion
 │   └── settings/               admin settings    → modal from the account menu
 │
@@ -130,15 +130,25 @@ Create a folder when its first file arrives; don't scaffold empty ones.
 **The sub-router** is `<feature>-routes.tsx`, exporting `<feature>Routes: RouteObject[]`. Its paths
 are **relative** to wherever the main router mounts it — the index route is the feature's base
 path. So a sub-router says `{ index: true }` for its base path and `{ path: ':id' }` for
-`<base>/:id`, without ever writing the base path itself. When both show the same page and it must
-stay mounted between them (the chat keeps its history list loaded), use one optional segment:
+`<base>/:id`, without ever writing the base path itself. Chat keeps its page mounted while
+switching between new chats, legacy answer links, and conversation links:
 
 ```tsx
-// src/features/chat/chat-routes.tsx: /chat and /chat/12
+// src/features/chat/chat-routes.tsx
 export const chatRoutes: RouteObject[] = [
-  { path: ':answerId?', element: <ChatPage /> },
+  {
+    element: <ChatPage />,
+    children: [
+      { index: true, element: <></> },
+      { path: ':answerId', element: <></> },
+      { path: 'conversations/:conversationId', element: <></> },
+    ],
+  },
 ];
 ```
+
+New conversations can also use `/chat?conversation=<id>`; the query parameter lets the
+current chat remain mounted when its conversation is first created.
 
 Rules for sub-routers:
 
