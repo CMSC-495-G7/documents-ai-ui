@@ -58,6 +58,23 @@ check the streaming, history, and citation flow instead.
 | `npm run format`       | Format everything with Prettier         |
 | `npm run format:check` | Check formatting without changing files |
 
+## Test coverage
+
+After installing dependencies, run the UI tests with coverage enabled:
+
+```sh
+npm test -- --coverage
+```
+
+Vitest prints statement, branch, function, and line coverage in the terminal. It
+also writes an HTML report to `coverage/index.html` and a JSON report to
+`coverage/coverage-final.json`. Open the HTML report in a browser to inspect
+individual files and uncovered lines.
+
+The report includes TypeScript and TSX files under `src`, excluding test files
+and the `src/testing` helpers. Generated reports are ignored by Git; save or
+share a copy separately when you need coverage evidence.
+
 ## Code quality
 
 A husky pre-commit hook runs lint-staged on the files you're committing:
