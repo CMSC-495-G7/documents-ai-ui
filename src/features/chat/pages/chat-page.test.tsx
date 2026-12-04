@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { paths } from '../../../common/config/paths.ts';
@@ -10,7 +10,11 @@ import {
   savedAnswer,
 } from '../../../testing/chat-fixtures.ts';
 import { employeeUser, signedInAs } from '../../../testing/auth-fixtures.ts';
-import { fileResponse, headersOf } from '../../../testing/mock-api.ts';
+import {
+  fileResponse,
+  headersOf,
+  jsonResponse,
+} from '../../../testing/mock-api.ts';
 import { PageShell } from '../../../testing/page-shell.tsx';
 import { renderWithRouter } from '../../../testing/render-with-router.tsx';
 import type { AskAnswer } from '../types.ts';
@@ -33,9 +37,49 @@ function renderChat(
   routes: Parameters<typeof signedInAs>[1],
   path: string = paths.chat,
 ) {
+  const answers: AskAnswer[] = [];
+  const askRoute = routes?.['POST /api/ask'];
+  const capturedAsk = askRoute
+    ? async (init: RequestInit) => {
+        const reply =
+          typeof askRoute === 'function' ? await askRoute(init) : askRoute;
+        if (
+          !(reply instanceof Response) &&
+          reply.status === 200 &&
+          reply.body
+        ) {
+          const answer = reply.body as AskAnswer;
+          answers.push(answer);
+          const text = `event: delta\ndata: ${JSON.stringify({ text: answer.answer })}\n\n`;
+          const done = `event: done\ndata: ${JSON.stringify(answer)}\n\n`;
+          return new Response(text + done, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+        return reply instanceof Response ? reply : jsonResponse(reply);
+      }
+    : undefined;
   const fetchMock = signedInAs(employeeUser, {
-    'GET /api/ask/history': { status: 200, body: [] },
+    'GET /api/ask/conversations': { status: 200, body: [] },
+    'POST /api/ask/conversations': {
+      status: 200,
+      body: { id: 7, created_at: '2026-11-16T15:30:00Z', answers: [] },
+    },
+    'GET /api/ask/conversations/7': () => ({
+      status: 200,
+      body: { id: 7, created_at: '2026-11-16T15:30:00Z', answers },
+    }),
+    'GET /api/ask/conversations/5': {
+      status: 200,
+      body: {
+        id: 5,
+        created_at: '2026-11-16T15:00:00Z',
+        answers: [savedAnswer],
+      },
+    },
     ...routes,
+    ...(capturedAsk ? { 'POST /api/ask/stream': capturedAsk } : {}),
   });
   const router = renderWithRouter(
     [
@@ -54,7 +98,9 @@ function historyList() {
 }
 
 function askCalls(fetchMock: ReturnType<typeof signedInAs>) {
-  return fetchMock.mock.calls.filter(([url]) => String(url) === '/api/ask');
+  return fetchMock.mock.calls.filter(
+    ([url]) => String(url) === '/api/ask/stream',
+  );
 }
 
 function questionBox() {
@@ -66,7 +112,64 @@ async function ask(text: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Send message' }));
 }
 
+async function waitForResponse() {
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Stop response' }),
+    ).not.toBeInTheDocument(),
+  );
+}
+
 describe('ChatPage', () => {
+  it('displays streamed text before completion and attaches citations', async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        controller = streamController;
+      },
+    });
+    renderChat({
+      'POST /api/ask/stream': () =>
+        new Response(body, {
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    });
+
+    await ask(question);
+    controller!.enqueue(
+      new TextEncoder().encode(
+        `event: delta\ndata: ${JSON.stringify({ text: 'Partial answer' })}\n\n`,
+      ),
+    );
+    expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Open reference 1' }),
+    ).toBeNull();
+
+    controller!.enqueue(
+      new TextEncoder().encode(
+        `event: delta\ndata: ${JSON.stringify({ text: ' [1].' })}\n\n` +
+          `event: done\ndata: ${JSON.stringify({ ...askAnswer, answer: 'Partial answer [1].' })}\n\n`,
+      ),
+    );
+    controller!.close();
+    await waitForResponse();
+    expect(
+      await screen.findByRole('button', { name: 'Open reference 1' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows an error if the provider fails after a partial answer', async () => {
+    const body =
+      'event: delta\ndata: {"text":"Partial answer"}\n\n' +
+      'event: error\ndata: {"detail":"Unavailable"}\n\n';
+    renderChat({ 'POST /api/ask/stream': () => new Response(body) });
+
+    await ask(question);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(unavailable);
+  });
+
   it('starts with a greeting and the question box', () => {
     renderChat({});
 
@@ -83,7 +186,9 @@ describe('ChatPage', () => {
 
     await ask(question);
 
-    expect(await screen.findByText(/You get 20 days/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/You get 20 days/)).toBeInTheDocument(),
+    );
     expect(screen.getByText(question)).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Open reference 1' }),
@@ -91,8 +196,16 @@ describe('ChatPage', () => {
     expect(
       screen.getByRole('button', { name: 'Open reference 2' }),
     ).toBeInTheDocument();
+    await screen.findByRole('button', { name: /Employee Handbook/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Open reference 1' }));
+    expect(
+      await screen.findByLabelText('Reference 1: Employee Handbook'),
+    ).toBeInTheDocument();
     const [, init] = askCalls(fetchMock)[0];
-    expect(JSON.parse(init?.body as string)).toEqual({ question });
+    expect(JSON.parse(init?.body as string)).toEqual({
+      question,
+      conversation_id: 7,
+    });
   });
 
   it('shows that chat is searching while it waits for an answer', async () => {
@@ -114,7 +227,9 @@ describe('ChatPage', () => {
     ).toBeInTheDocument();
 
     reply(askAnswer);
-    expect(await screen.findByText(/You get 20 days/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/You get 20 days/)).toBeInTheDocument(),
+    );
     expect(screen.queryByText('Running document search…')).toBeNull();
   });
 
@@ -122,11 +237,14 @@ describe('ChatPage', () => {
     renderChat({ 'POST /api/ask': { status: 200, body: askAnswer } });
     await ask(question);
 
+    // Source buttons appear when the completed stream supplies citation data.
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 1: Employee Handbook');
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
     expect(
       within(panel).getByText('Employees get 20 days of paid leave per year.'),
     ).toBeInTheDocument();
@@ -139,10 +257,10 @@ describe('ChatPage', () => {
     await ask(question);
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 2' }),
+      await screen.findByRole('button', { name: /Leave Policy/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 2: Leave Policy');
+    const panel = await screen.findByLabelText('Reference 2: Leave Policy');
     expect(within(panel).getAllByText('Carry over')[0]).toBeInTheDocument();
   });
 
@@ -151,9 +269,11 @@ describe('ChatPage', () => {
 
     await ask('What is the wifi password?');
 
-    expect(
-      await screen.findByText("I couldn't find this in the documents"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByText("I couldn't find this in the documents"),
+      ).toBeInTheDocument(),
+    );
     expect(screen.queryByRole('button', { name: /Open reference/ })).toBeNull();
   });
 
@@ -176,7 +296,9 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(unavailable);
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
-    expect(await screen.findByText(/You get 20 days/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/You get 20 days/)).toBeInTheDocument(),
+    );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(askCalls(fetchMock)).toHaveLength(2);
     // Retrying keeps a single copy of the question in the chat.
@@ -219,8 +341,71 @@ describe('ChatPage', () => {
 });
 
 describe('ChatPage history', () => {
+  it('reopens all saved turns and sends a follow-up to the same conversation', async () => {
+    const { fetchMock } = renderChat(
+      {
+        'GET /api/ask/conversations/5': {
+          status: 200,
+          body: {
+            id: 5,
+            created_at: '2026-11-16T15:00:00Z',
+            answers: [savedAnswer, notFoundAnswer],
+          },
+        },
+        'POST /api/ask': { status: 200, body: askAnswer },
+      },
+      '/chat?conversation=5',
+    );
+
+    expect(
+      await screen.findByText(/up to two days a week/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(notFoundAnswer.answer)).toBeInTheDocument();
+
+    await ask(question);
+
+    await waitFor(() =>
+      expect(screen.getByText(/You get 20 days/)).toBeInTheDocument(),
+    );
+    const [, init] = askCalls(fetchMock)[0];
+    expect(JSON.parse(init?.body as string)).toEqual({
+      question,
+      conversation_id: 5,
+    });
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, options]) =>
+          String(url) === '/api/ask/conversations' &&
+          options?.method === 'POST',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('keeps a new conversation open for a second question', async () => {
+    const { fetchMock, router } = renderChat({
+      'POST /api/ask': { status: 200, body: askAnswer },
+    });
+
+    await ask(question);
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe('/chat?conversation=7'),
+    );
+    await ask('Who qualifies?');
+    await waitFor(() => expect(askCalls(fetchMock)).toHaveLength(2));
+
+    const [, init] = askCalls(fetchMock)[1];
+    expect(JSON.parse(init?.body as string)).toEqual({
+      question: 'Who qualifies?',
+      conversation_id: 7,
+    });
+  });
+
   it('lists your recent questions, newest first', async () => {
-    renderChat({ 'GET /api/ask/history': { status: 200, body: history } });
+    renderChat({
+      'GET /api/ask/conversations': { status: 200, body: history },
+    });
 
     const rows = within(await historyList()).getAllByRole('link');
     expect(rows[0]).toHaveTextContent('Can I work from home?');
@@ -238,7 +423,7 @@ describe('ChatPage history', () => {
   it('shows an error with Retry when the list fails', async () => {
     let calls = 0;
     renderChat({
-      'GET /api/ask/history': () => {
+      'GET /api/ask/conversations': () => {
         calls += 1;
         return calls === 1
           ? { status: 500, body: { detail: 'Boom' } }
@@ -257,7 +442,7 @@ describe('ChatPage history', () => {
 
   it('shows the saved answer when you pick a question', async () => {
     const { router } = renderChat({
-      'GET /api/ask/history': { status: 200, body: history },
+      'GET /api/ask/conversations': { status: 200, body: history },
       'GET /api/ask/5': { status: 200, body: savedAnswer },
     });
 
@@ -270,7 +455,9 @@ describe('ChatPage history', () => {
     expect(
       await screen.findByText(/up to two days a week/),
     ).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/chat/5');
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      '/chat?conversation=5',
+    );
     // The question bubble, plus the row in the list
     expect(screen.getAllByText('Can I work from home?')).toHaveLength(2);
     expect(
@@ -316,6 +503,22 @@ describe('ChatPage history', () => {
     );
   });
 
+  it("says when the conversation isn't in your history", async () => {
+    renderChat(
+      {
+        'GET /api/ask/conversations/99': {
+          status: 404,
+          body: { detail: 'Conversation not found.' },
+        },
+      },
+      '/chat?conversation=99',
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "This conversation isn't in your history.",
+    );
+  });
+
   it('keeps asking after a saved answer', async () => {
     renderChat(
       {
@@ -335,7 +538,7 @@ describe('ChatPage history', () => {
   it('shows a new answer in the list without a reload', async () => {
     let asked = false;
     renderChat({
-      'GET /api/ask/history': () => ({
+      'GET /api/ask/conversations': () => ({
         status: 200,
         body: asked
           ? [
@@ -358,7 +561,7 @@ describe('ChatPage history', () => {
       // Plain text, not a RegExp: the "?" in the question is a regex symbol
       name: (name) => name.includes(question),
     });
-    expect(newest).toHaveAttribute('href', '/chat/7');
+    expect(newest).toHaveAttribute('href', '/chat?conversation=7');
   });
 
   it('New chat clears a conversation on /chat too', async () => {
@@ -397,9 +600,12 @@ describe('ChatPage history', () => {
 describe('ChatPage original file', () => {
   async function openOriginal() {
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
-    await userEvent.click(screen.getByRole('tab', { name: 'Original' }));
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
+    await userEvent.click(within(panel).getByRole('tab', { name: 'Original' }));
   }
 
   it('fetches the cited file with your token and shows it', async () => {
@@ -439,10 +645,12 @@ describe('ChatPage original file', () => {
     await ask(question);
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open reference 1' }),
+      await screen.findByRole('button', { name: /Employee Handbook/ }),
     );
 
-    const panel = screen.getByLabelText('Reference 1: Employee Handbook');
+    const panel = await screen.findByLabelText(
+      'Reference 1: Employee Handbook',
+    );
     expect(
       within(panel).getByText('Employees get 20 days of paid leave per year.'),
     ).toBeInTheDocument();

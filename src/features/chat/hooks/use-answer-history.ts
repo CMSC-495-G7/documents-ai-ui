@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getHistory } from '../api/get-history.ts';
-import type { HistoryItem } from '../types.ts';
+import { listConversations } from '../api/conversations.ts';
+import type { ConversationHistoryItem } from '../types.ts';
 
 // The history sidebar's list. reload() gets it again, like after a new answer.
 export function useAnswerHistory() {
-  const [items, setItems] = useState<HistoryItem[] | null>(null);
+  const [items, setItems] = useState<ConversationHistoryItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   // true when the list should be fetched (again)
   const [stale, setStale] = useState(true);
@@ -12,7 +12,7 @@ export function useAnswerHistory() {
   useEffect(() => {
     if (!stale) return;
     let cancelled = false;
-    getHistory().then(
+    listConversations().then(
       (latest) => {
         if (cancelled) return;
         setItems(latest);

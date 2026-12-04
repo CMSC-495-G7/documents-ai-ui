@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { notFoundAnswer, savedAnswer } from '../../../testing/chat-fixtures.ts';
-import { savedTurn } from './saved-turn.ts';
+import { savedTurn, savedTurns } from './saved-turn.ts';
 import { toSources } from './to-sources.ts';
 
 describe('savedTurn', () => {
@@ -33,5 +33,23 @@ describe('savedTurn', () => {
     );
 
     expect(new Set(ids).size).toBe(4);
+  });
+});
+
+describe('savedTurns', () => {
+  it('keeps the questions and answers in order', () => {
+    const messages = savedTurns([savedAnswer, notFoundAnswer]);
+
+    expect(messages.map((message) => message.content)).toEqual([
+      savedAnswer.question,
+      savedAnswer.answer,
+      notFoundAnswer.question,
+      notFoundAnswer.answer,
+    ]);
+    expect(messages[1].sources).toEqual(toSources(savedAnswer.citations));
+  });
+
+  it('returns no messages for an empty conversation', () => {
+    expect(savedTurns([])).toEqual([]);
   });
 });

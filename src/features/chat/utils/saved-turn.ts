@@ -19,3 +19,7 @@ export function savedTurn(answer: AskAnswer): Message[] {
     },
   ];
 }
+
+export function savedTurns(answers: AskAnswer[]): Message[] {
+  return answers.flatMap(savedTurn);
+}

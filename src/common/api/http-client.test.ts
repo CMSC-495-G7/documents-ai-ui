@@ -1,11 +1,63 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fileResponse, headersOf, mockApi } from '../../testing/mock-api.ts';
-import { apiBlob, apiRequest, onSessionExpired } from './http-client.ts';
+import {
+  apiBlob,
+  apiRequest,
+  apiStream,
+  onSessionExpired,
+} from './http-client.ts';
 import { tokenStorage } from './token-storage.ts';
 
 const unauthorized = { status: 401, body: { detail: 'Unauthorized' } };
 
 describe('apiRequest', () => {
+  it.each([
+    'https://example.com/api/things',
+    '//example.com/api/things',
+    '/api/../outside',
+    '/api/%2e%2e/outside',
+    '/api/\\example.com',
+    '/api/\tthings',
+  ])('rejects an unsafe API path before making a request: %s', async (path) => {
+    tokenStorage.set({ access: 'a1' });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiRequest(path)).rejects.toThrow('Invalid API path.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('also rejects unsafe paths for streams, files, and uploads', async () => {
+    const fetchMock = vi.fn();
+    const xhrMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('XMLHttpRequest', xhrMock);
+
+    await expect(apiBlob('//example.com/file')).rejects.toThrow(
+      'Invalid API path.',
+    );
+    await expect(
+      apiStream('//example.com/stream', {}, new AbortController().signal),
+    ).rejects.toThrow('Invalid API path.');
+    await expect(
+      apiRequest('//example.com/upload', {
+        method: 'POST',
+        onUploadProgress: () => {},
+      }),
+    ).rejects.toThrow('Invalid API path.');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(xhrMock).not.toHaveBeenCalled();
+  });
+
+  it('allows same-origin API paths with query parameters', async () => {
+    const fetchMock = mockApi({
+      'GET /api/things?search=leave': { status: 200, body: [1] },
+    });
+
+    await expect(apiRequest('/api/things?search=leave')).resolves.toEqual([1]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('sends the access token', async () => {
     tokenStorage.set({ access: 'a1', refresh: 'r1' });
     const fetchMock = mockApi({

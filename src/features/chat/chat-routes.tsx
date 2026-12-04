@@ -1,8 +1,14 @@
 import type { RouteObject } from 'react-router-dom';
 import { ChatPage } from './pages/chat-page.tsx';
 
-// One route for /chat and /chat/12, so the page and its history list
-// stay put when another answer opens
+// Keep the chat page mounted as its conversation URL changes.
 export const chatRoutes: RouteObject[] = [
-  { path: ':answerId?', element: <ChatPage /> },
+  {
+    element: <ChatPage />,
+    children: [
+      { index: true, element: <></> },
+      { path: ':answerId', element: <></> },
+      { path: 'conversations/:conversationId', element: <></> },
+    ],
+  },
 ];

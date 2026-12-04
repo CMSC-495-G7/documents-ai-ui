@@ -22,6 +22,18 @@ export type AskAnswer = {
   citations: Citation[];
 };
 
+export type SavedConversation = {
+  id: number;
+  created_at: string;
+  answers: AskAnswer[];
+};
+
+export type ConversationHistoryItem = {
+  id: number;
+  created_at: string;
+  question: string | null;
+};
+
 // One row in the history sidebar. The answer comes from GET /api/ask/{id}
 export type HistoryItem = {
   id: number;

@@ -1,5 +1,5 @@
 import type { Responder, ToolCall } from '@radixp0int/ai-chat-kit/chat';
-import { askQuestion } from '../api/ask-question.ts';
+import { askStream } from '../api/ask-stream.ts';
 import { toSources } from './to-sources.ts';
 import { ApiError } from '../../../common/api/http-client.ts';
 
@@ -31,30 +31,46 @@ function untilStopped<T>(promise: Promise<T>, signal: AbortSignal) {
   });
 }
 
-// The API sends the whole answer at once. Send it to the chat as events.
-export const askResponder: Responder = async function* (question, signal) {
-  yield search('started');
+export function createAskResponder(
+  getConversationId: () => Promise<number>,
+  onConversationReady: (conversationId: number) => void,
+): Responder {
+  return async function* (question, signal) {
+    yield search('started');
 
-  let reply;
-  try {
-    reply = await untilStopped(askQuestion(question), signal);
-  } catch (error) {
-    // Let useChat handle Stop without showing an error.
-    if (signal.aborted) throw error;
-    yield search('failed');
-    yield {
-      type: 'error',
-      fault: { message: errorMessage(error), source: 'ask' },
-      recoverable: false,
-    };
-    return;
-  }
-
-  yield search('completed');
-  // Send the sources first so the chat can turn [1] into a source button.
-  if (reply.citations.length > 0) {
-    yield { type: 'sources', sources: toSources(reply.citations) };
-  }
-  yield { type: 'content', delta: reply.answer };
-  yield { type: 'done', model: reply.model || undefined };
-};
+    try {
+      const conversationId = await untilStopped(getConversationId(), signal);
+      onConversationReady(conversationId);
+      let searching = true;
+      for await (const event of askStream(question, conversationId, signal)) {
+        if (event.type === 'error') throw new ApiError(502, event.detail);
+        if (searching) {
+          yield search('completed');
+          searching = false;
+        }
+        if (event.type === 'delta') {
+          yield { type: 'content', delta: event.text };
+        } else {
+          if (event.answer.citations.length > 0) {
+            yield {
+              type: 'sources',
+              sources: toSources(event.answer.citations),
+            };
+          }
+          yield { type: 'done', model: event.answer.model || undefined };
+          return;
+        }
+      }
+      throw new Error('The answer stream ended before completion.');
+    } catch (error) {
+      // Let useChat handle Stop without showing an error.
+      if (signal.aborted) throw error;
+      yield search('failed');
+      yield {
+        type: 'error',
+        fault: { message: errorMessage(error), source: 'ask' },
+        recoverable: false,
+      };
+    }
+  };
+}

@@ -16,20 +16,47 @@ npm run dev
 To try Chat locally, start the Documents AI API on port 8000. If it runs on a
 different port, set `API_PROXY_TARGET` to the API's base URL before starting Vite.
 Sign in and open **Chat**. Ask about a document that has finished processing, then
-select a numbered source in the answer to read the excerpt.
+select a numbered source in the answer to read the excerpt. The answer streams
+into the chat as it is generated. Ask a follow-up in the same conversation to
+provide context from earlier turns, or start a new chat for a separate topic.
+Select a conversation in the history sidebar to reopen its saved messages and
+citations.
+
+The current UI requires the conversation and streaming endpoints in the current
+API code. Start or rebuild the API so its migrations have run before testing this
+feature. The API's default fake provider is useful for testing the flow without
+keys, but it repeats the question instead of generating a natural answer. Use a
+configured real provider when checking answer quality.
+
+### Check a conversation
+
+1. Sign in as an admin and upload `samples/Remote-Work-POLICY.pdf` from the API
+   repository. Wait for the document to show **Ready**.
+2. In Chat, ask: "How many days per week can employees work remotely?" Check
+   that the answer streams and that a numbered citation opens its source.
+3. Ask a follow-up in the same chat: "Who gives final approval for that
+   arrangement?" Check the answer and its citation against the document.
+4. Reload the page and reopen the conversation from the history sidebar. Check
+   that both turns and their citations are still available.
+5. Sign in as an employee and repeat the chat check. Confirm that admin-only
+   upload and settings actions remain restricted.
+
+Steps 2 and 3 check answer quality with a real provider; with the fake provider,
+check the streaming, history, and citation flow instead.
 
 ## Scripts
 
-| Command              | What it does                        |
-| -------------------- | ----------------------------------- |
-| `npm run dev`        | Start the Vite dev server           |
-| `npm run build`      | Type-check and build for production |
-| `npm run preview`    | Serve the production build locally  |
-| `npm test`           | Run the Vitest suite once           |
-| `npm run test:watch` | Run Vitest in watch mode            |
-| `npm run lint`       | Lint with oxlint                    |
-| `npm run typecheck`  | Type-check without building         |
-| `npm run format`     | Format everything with Prettier     |
+| Command                | What it does                            |
+| ---------------------- | --------------------------------------- |
+| `npm run dev`          | Start the Vite dev server               |
+| `npm run build`        | Type-check and build for production     |
+| `npm run preview`      | Serve the production build locally      |
+| `npm test`             | Run the Vitest suite once               |
+| `npm run test:watch`   | Run Vitest in watch mode                |
+| `npm run lint`         | Lint with oxlint                        |
+| `npm run typecheck`    | Type-check without building             |
+| `npm run format`       | Format everything with Prettier         |
+| `npm run format:check` | Check formatting without changing files |
 
 ## Code quality
 

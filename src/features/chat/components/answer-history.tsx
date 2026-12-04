@@ -1,11 +1,11 @@
 import { MenuPanelLabel, MenuPanelRow, Notice } from '@radixp0int/ai-chat-kit';
 import { paths } from '../../../common/config/paths.ts';
-import type { HistoryItem } from '../types.ts';
+import type { ConversationHistoryItem } from '../types.ts';
 import { whenLabel } from '../utils/when-label.ts';
 
 type AnswerHistoryProps = {
   // null while it's loading
-  items: HistoryItem[] | null;
+  items: ConversationHistoryItem[] | null;
   failed: boolean;
   // The answer that's open, if any
   activeId: number | null;
@@ -59,8 +59,8 @@ function HistoryBody({ items, failed, activeId, onRetry }: AnswerHistoryProps) {
       {items.map((item) => (
         <li key={item.id}>
           <MenuPanelRow
-            href={`${paths.chat}/${item.id}`}
-            name={item.question}
+            href={`${paths.chat}?conversation=${item.id}`}
+            name={item.question ?? 'New conversation'}
             sub={whenLabel(item.created_at)}
             current={item.id === activeId}
           />
