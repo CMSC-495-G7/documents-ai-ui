@@ -4,9 +4,10 @@ import {
   Notice,
   RadioGroup,
   RadioGroupItem,
+  Select,
 } from '@radixp0int/ai-chat-kit';
 import { useEffect, useId, useState } from 'react';
-import { ApiError } from '../../../common/api/http-client.ts';
+import { apiRequest, ApiError } from '../../../common/api/http-client.ts';
 import { getAskSettings } from '../api/get-ask-settings.ts';
 import { updateAskSettings } from '../api/update-ask-settings.ts';
 import type { AskSettings } from '../types.ts';
@@ -23,6 +24,16 @@ export function AnswerProviderSettings() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [draftProvider, setDraftProvider] = useState<string | null>(null);
   const [save, setSave] = useState<Save>({ state: 'idle' });
+  const [draftPassages, setDraftPassages] = useState<string | null>(null);
+  const [passageStatus, setPassageStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
+  const [draftLength, setDraftLength] = useState<
+    AskSettings['answer_length'] | null
+  >(null);
+  const [answerStatus, setAnswerStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
 
   // Load the settings when the panel opens or the user clicks Retry.
   useEffect(() => {
@@ -65,6 +76,37 @@ export function AnswerProviderSettings() {
     }
   }
 
+  async function savePassages(value: string) {
+    setPassageStatus('saving');
+    try {
+      const savedSettings = await apiRequest<AskSettings>('/api/ask/settings', {
+        method: 'PATCH',
+        body: { max_context_chunks: value === '' ? null : Number(value) },
+      });
+      setSettings(savedSettings);
+      setDraftPassages(null);
+      setPassageStatus('saved');
+    } catch {
+      setPassageStatus('error');
+    }
+  }
+
+  async function saveAnswerPreferences(length: AskSettings['answer_length']) {
+    if (!settings) return;
+    setAnswerStatus('saving');
+    try {
+      const savedSettings = await apiRequest<AskSettings>('/api/ask/settings', {
+        method: 'PATCH',
+        body: { answer_length: length },
+      });
+      setSettings(savedSettings);
+      setDraftLength(null);
+      setAnswerStatus('saved');
+    } catch {
+      setAnswerStatus('error');
+    }
+  }
+
   if (loadFailed) {
     return (
       <Notice
@@ -83,8 +125,14 @@ export function AnswerProviderSettings() {
     );
   }
 
-  const saving = save.state === 'saving';
+  const saving =
+    save.state === 'saving' ||
+    passageStatus === 'saving' ||
+    answerStatus === 'saving';
   const selectedProvider = draftProvider ?? settings.answer_provider;
+  const savedPassages = settings.max_context_chunks?.toString() ?? '';
+  const selectedPassages = draftPassages ?? savedPassages;
+  const selectedLength = draftLength ?? settings.answer_length;
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
@@ -142,6 +190,100 @@ export function AnswerProviderSettings() {
       </div>
 
       <NoticeMessage save={save} />
+
+      <div className="mt-3 flex flex-col items-start gap-3">
+        <div>
+          <label
+            htmlFor="passage-count"
+            className="text-sm font-semibold text-ink-strong"
+          >
+            Document passages
+          </label>
+          <p className="text-[13px] text-ink-soft">
+            Choose how many document passages are used for answers across your
+            workspace.
+          </p>
+        </div>
+        <Select
+          id="passage-count"
+          value={selectedPassages}
+          disabled={saving}
+          options={[
+            { value: '', label: 'Server default' },
+            ...Array.from({ length: 10 }, (_, index) => ({
+              value: String(index + 1),
+              label: String(index + 1),
+            })),
+          ]}
+          onChange={(value) => {
+            setDraftPassages(String(value));
+            setPassageStatus('idle');
+          }}
+        />
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => savePassages(selectedPassages)}
+          disabled={saving || selectedPassages === savedPassages}
+        >
+          {passageStatus === 'saving' ? 'Saving…' : 'Save passages'}
+        </Button>
+        {passageStatus === 'saved' && (
+          <Notice tone="success">Passage setting saved.</Notice>
+        )}
+        {passageStatus === 'error' && (
+          <Notice tone="error">
+            Couldn't save passage settings. Try again.
+          </Notice>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-col items-start gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-ink-strong">
+            Answer preferences
+          </h3>
+          <p className="text-[13px] text-ink-soft">
+            Choose the answer length for everyone in your workspace.
+          </p>
+        </div>
+        <label
+          htmlFor="answer-length"
+          className="text-sm font-semibold text-ink-strong"
+        >
+          Answer length
+        </label>
+        <Select
+          id="answer-length"
+          value={selectedLength}
+          disabled={saving}
+          options={[
+            { value: 'default', label: 'Default' },
+            { value: 'concise', label: 'Concise' },
+            { value: 'detailed', label: 'Detailed' },
+          ]}
+          onChange={(value) => {
+            setDraftLength(value as AskSettings['answer_length']);
+            setAnswerStatus('idle');
+          }}
+        />
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => saveAnswerPreferences(selectedLength)}
+          disabled={saving || selectedLength === settings.answer_length}
+        >
+          {answerStatus === 'saving' ? 'Saving…' : 'Save answer preferences'}
+        </Button>
+        {answerStatus === 'saved' && (
+          <Notice tone="success">Answer preferences saved.</Notice>
+        )}
+        {answerStatus === 'error' && (
+          <Notice tone="error">
+            Couldn't save answer preferences. Try again.
+          </Notice>
+        )}
+      </div>
     </section>
   );
 }

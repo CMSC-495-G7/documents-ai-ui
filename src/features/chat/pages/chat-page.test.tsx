@@ -9,7 +9,11 @@ import {
   notFoundAnswer,
   savedAnswer,
 } from '../../../testing/chat-fixtures.ts';
-import { employeeUser, signedInAs } from '../../../testing/auth-fixtures.ts';
+import {
+  adminUser,
+  employeeUser,
+  signedInAs,
+} from '../../../testing/auth-fixtures.ts';
 import {
   fileResponse,
   headersOf,
@@ -19,6 +23,7 @@ import { PageShell } from '../../../testing/page-shell.tsx';
 import { renderWithRouter } from '../../../testing/render-with-router.tsx';
 import type { AskAnswer } from '../types.ts';
 import { chatRoutes } from '../chat-routes.tsx';
+import { askSettings } from '../../../testing/settings-fixtures.ts';
 
 // jsdom can't draw a PDF
 vi.mock('@radixp0int/ai-chat-kit', async (importOriginal) => ({
@@ -36,6 +41,7 @@ const question = 'How much leave do I get?';
 function renderChat(
   routes: Parameters<typeof signedInAs>[1],
   path: string = paths.chat,
+  user = employeeUser,
 ) {
   const answers: AskAnswer[] = [];
   const askRoute = routes?.['POST /api/ask'];
@@ -60,7 +66,7 @@ function renderChat(
         return reply instanceof Response ? reply : jsonResponse(reply);
       }
     : undefined;
-  const fetchMock = signedInAs(employeeUser, {
+  const fetchMock = signedInAs(user, {
     'GET /api/ask/conversations': { status: 200, body: [] },
     'POST /api/ask/conversations': {
       status: 200,
@@ -92,6 +98,34 @@ function renderChat(
   );
   return { fetchMock, router };
 }
+
+describe('chat settings access', () => {
+  it('shows chat settings to admins and hides them from employees', async () => {
+    renderChat(
+      { 'GET /api/ask/settings': { status: 200, body: askSettings } },
+      paths.chat,
+      adminUser,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Chat settings' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    expect(
+      await within(dialog).findByRole('radio', { name: 'OpenAI' }),
+    ).toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Document passages'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not show chat settings to employees', async () => {
+    renderChat({});
+    await screen.findByRole('textbox', { name: 'Message DocumentsAI' });
+    expect(
+      screen.queryByRole('button', { name: 'Chat settings' }),
+    ).not.toBeInTheDocument();
+  });
+});
 
 function historyList() {
   return screen.findByRole('list', { name: 'Recent questions' });
