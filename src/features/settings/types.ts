@@ -8,5 +8,7 @@ export type AnswerProvider = {
 
 export type AskSettings = {
   answer_provider: string;
+  max_context_chunks: number | null;
+  answer_length: 'default' | 'concise' | 'detailed';
   providers: AnswerProvider[];
 };

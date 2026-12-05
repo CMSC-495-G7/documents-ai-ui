@@ -1,5 +1,6 @@
 import {
   Button,
+  IconButton,
   InSideMenu,
   Notice,
   ResizableColumn,
@@ -23,6 +24,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../../common/api/http-client.ts';
 import { paths } from '../../../common/config/paths.ts';
 import { TopBarActions } from '../../../common/top-bar/top-bar-slot.tsx';
+import { useAuth } from '../../auth/context/use-auth.ts';
+import { SettingsDialog } from '../../settings/components/settings-dialog.tsx';
 import { createConversation } from '../api/conversations.ts';
 import { AnswerHistory } from '../components/answer-history.tsx';
 import { OriginalFile } from '../components/original-file.tsx';
@@ -72,9 +75,30 @@ export function ChatPage() {
   );
   const sessionKey: string = location.state?.chatSessionKey ?? location.key;
   const history = useAnswerHistory();
+  const { user } = useAuth();
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <>
+      {user?.role === 'admin' && (
+        <>
+          <TopBarActions>
+            <IconButton
+              aria-label="Chat settings"
+              title="Chat settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <span aria-hidden="true" className="text-xl leading-none">
+                ⚙
+              </span>
+            </IconButton>
+          </TopBarActions>
+          <SettingsDialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </>
+      )}
       <InSideMenu>
         <AnswerHistory
           items={history.items}

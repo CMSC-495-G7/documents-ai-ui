@@ -22,6 +22,32 @@ provide context from earlier turns, or start a new chat for a separate topic.
 Select a conversation in the history sidebar to reopen its saved messages and
 citations.
 
+The API's interactive Swagger UI is available at
+`http://127.0.0.1:8000/api/docs`, and its generated OpenAPI schema is at
+`http://127.0.0.1:8000/api/openapi.json`. See the API README for local setup,
+authentication, and exporting the schema.
+
+### Administrator chat settings
+
+Admins can open **Chat settings** using the gear icon in the chat header. These
+settings apply to the entire workspace:
+
+- **Answers:** choose an available OpenAI or Gemini answer provider and select
+  **Save**. The server must be configured for the chosen provider.
+- **Document passages:** choose 1–10 passages or **Server default**, then
+  select **Save passages**. More passages can provide more context but do not
+  guarantee a correct answer.
+- **Answer length:** choose **Default**, **Concise**, or **Detailed**, then
+  select **Save answer preferences**.
+
+Employees cannot change these settings. The server continues to use OpenAI
+for embeddings when using real providers, including when Gemini writes answers.
+
+The UI sends questions through `POST /api/ask/stream` and uses conversation
+endpoints to create and reopen chats. The original standalone `POST /api/ask`
+flow is planned for deprecation but remains supported; there is no removal date
+specified. The non-streaming endpoint can also accept a conversation ID.
+
 The current UI requires the conversation and streaming endpoints in the current
 API code. Start or rebuild the API so its migrations have run before testing this
 feature. The API's default fake provider is useful for testing the flow without
