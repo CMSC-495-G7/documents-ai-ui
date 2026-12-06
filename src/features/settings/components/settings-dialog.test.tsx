@@ -9,6 +9,87 @@ import {
 import { SettingsDialog } from './settings-dialog.tsx';
 
 describe('SettingsDialog', () => {
+  it('resets the passage count to the server default with the keyboard', async () => {
+    const fetchMock = signedInAs(adminUser, {
+      'GET /api/ask/settings': {
+        status: 200,
+        body: { ...askSettings, max_context_chunks: 6 },
+      },
+      'PATCH /api/ask/settings': { status: 200, body: askSettings },
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+    const select = await screen.findByRole('combobox', {
+      name: 'Document passages',
+    });
+    select.focus();
+    await userEvent.keyboard('{Enter}{Home}{Enter}');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save passages' }),
+    );
+    expect(
+      await screen.findByText('Passage setting saved.'),
+    ).toBeInTheDocument();
+    const patch = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === 'PATCH',
+    );
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+      max_context_chunks: null,
+    });
+  });
+  it('saves answer length', async () => {
+    const fetchMock = signedInAs(adminUser, {
+      'GET /api/ask/settings': { status: 200, body: askSettings },
+      'PATCH /api/ask/settings': {
+        status: 200,
+        body: {
+          ...askSettings,
+          answer_length: 'concise',
+        },
+      },
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+    await userEvent.click(await screen.findByLabelText('Answer length'));
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Concise' }),
+    );
+    expect(screen.queryByLabelText('Answer format')).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save answer preferences' }),
+    );
+    expect(
+      await screen.findByText('Answer preferences saved.'),
+    ).toBeInTheDocument();
+    const patch = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === 'PATCH',
+    );
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+      answer_length: 'concise',
+    });
+  });
+  it('saves a workspace passage count alongside model settings', async () => {
+    const fetchMock = signedInAs(adminUser, {
+      'GET /api/ask/settings': { status: 200, body: askSettings },
+      'PATCH /api/ask/settings': {
+        status: 200,
+        body: { ...askSettings, max_context_chunks: 6 },
+      },
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+    await userEvent.click(await screen.findByLabelText('Document passages'));
+    await userEvent.click(await screen.findByRole('option', { name: '6' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save passages' }),
+    );
+    expect(
+      await screen.findByText('Passage setting saved.'),
+    ).toBeInTheDocument();
+    const patch = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === 'PATCH',
+    );
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+      max_context_chunks: 6,
+    });
+  });
   it('loads settings when opened and reloads them after closing and reopening', async () => {
     let requests = 0;
     const fetchMock = signedInAs(adminUser, {
